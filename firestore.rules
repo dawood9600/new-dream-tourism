@@ -1,0 +1,277 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — New Dream Tourism LLC
+// ===============================================================
+//
+// Authentication Model:
+//   - Firebase Auth Email/Password ONLY with NO public signup.
+//   - Admin accounts are provisioned manually in Firebase Console.
+//   - All write access to CMS collections and read/update/delete access
+//     to inquiries is restricted to isAdmin().
+//   - Public visitors have read-only access to catalog/CMS collections
+//     and create-only access to inquiries (strictly validated).
+//
+// Collection: tours/{tourId}
+//   - Access: Public read, Admin-only create/update/delete.
+//   - Note: Flexible CMS map schema (<= 100 top-level fields) until
+//     final TypeScript tour schema is locked down.
+//
+// Collection: reviews/{reviewId}
+//   - Access: Public read, Admin-only create/update/delete.
+//   - Note: Flexible CMS map schema (<= 100 top-level fields).
+//     Do not store reviewer PII (email/phone) in this public collection.
+//
+// Collection: gallery/{itemId}
+//   - Access: Public read, Admin-only create/update/delete.
+//   - Note: Flexible CMS map schema (<= 100 top-level fields).
+//
+// Collection: blogs/{blogId}
+//   - Access: Public read, Admin-only create/update/delete.
+//   - Note: Flexible CMS map schema (<= 100 top-level fields).
+//
+// Collection: site_settings/{docId}  (e.g., site_settings/general)
+//   - Access: Public read, Admin-only create/update/delete.
+//   - Note: Flexible CMS map schema (<= 100 top-level fields).
+//
+// Collection: inquiries/{inquiryId}
+//   - Access: Public create (strictly validated), Admin-only read/update/delete.
+//   - Contains customer PII (name, phone, email, pickupLocation) — never readable publicly.
+//   - Required fields on create (and retained on update):
+//       - name: string (required, non-empty after trim, 1..120 chars)
+//       - phone: string (required, non-empty after trim, 1..40 chars)
+//       - status: string (required; must equal 'New' on public create; 1..40 chars on admin update)
+//   - Optional fields allowed on public create (must be omitted, not null, if unused):
+//       - type: string ('booking' | 'contact')
+//       - email: string (<= 160 chars, empty or valid email format)
+//       - tourId: string (<= 128 chars)
+//       - tourTitle: string (<= 200 chars)
+//       - tourSlug: string (<= 160 chars)
+//       - date: string (<= 40 chars)
+//       - adults: int (0..50)
+//       - children: int (0..50)
+//       - pickupLocation: string (<= 300 chars)
+//       - subject: string (<= 200 chars)
+//       - message: string (<= 2000 chars)
+//       - specialRequests: string (<= 2000 chars)
+//       - estimatedTotalAed: number (0..10000000)
+//       - currency: string ('AED' | 'USD')
+//       - createdAt: timestamp (immutable on update once set)
+//   - Additional fields allowed on admin update ONLY (forbidden on public create):
+//       - adminNotes: string (<= 5000 chars)
+//       - updatedAt: timestamp
+//
+// All other paths: Default deny.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Returns true if the request comes from any signed-in Firebase user.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Returns true for manually provisioned Email/Password admin accounts.
+    // SECURITY NOTE: Ensure public Email/Password signup is disabled (or
+    // blocked via Identity Platform blocking functions). To harden further
+    // for production, provision an `admin: true` custom claim via the
+    // Firebase Admin SDK and tighten this rule to:
+    //   return request.auth != null && request.auth.token.admin == true;
+    function isAdmin() {
+      return isAuthenticated()
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    // Returns true if `data` contains all required field names.
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Returns true if `data` contains no keys outside `fields`.
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validates basic email format (<= 160 chars checked by caller).
+    function isValidEmail(email) {
+      return email is string
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validates an optional string field with a maximum length.
+    // Rejects non-string types (including null) when the field is present.
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validates an optional integer field within an inclusive [minVal, maxVal] range.
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data)
+        || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Lightweight guard for admin-managed CMS documents.
+    // Tighten per-collection field whitelists once final CMS schemas are fixed.
+    function isValidCmsDocument(data) {
+      return data is map && data.keys().size() <= 100;
+    }
+
+    // Shared field validation for inquiries (used on both create and update
+    // to prevent the Update Bypass vulnerability).
+    function isValidInquiryFields(data) {
+      return hasRequiredFields(data, ['name', 'phone', 'status'])
+        && data.name is string
+        && data.name.size() <= 120
+        && data.name.trim().size() >= 1
+        && data.phone is string
+        && data.phone.size() <= 40
+        && data.phone.trim().size() >= 1
+        && data.status is string
+        && data.status.size() >= 1
+        && data.status.size() <= 40
+        && (!('type' in data) || (data.type is string && data.type in ['booking', 'contact']))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160 && (data.email == '' || isValidEmail(data.email))))
+        && isValidOptionalString(data, 'tourId', 128)
+        && isValidOptionalString(data, 'tourTitle', 200)
+        && isValidOptionalString(data, 'tourSlug', 160)
+        && isValidOptionalString(data, 'date', 40)
+        && isValidOptionalInt(data, 'adults', 0, 50)
+        && isValidOptionalInt(data, 'children', 0, 50)
+        && isValidOptionalString(data, 'pickupLocation', 300)
+        && isValidOptionalString(data, 'subject', 200)
+        && isValidOptionalString(data, 'message', 2000)
+        && isValidOptionalString(data, 'specialRequests', 2000)
+        && (!('estimatedTotalAed' in data) || (data.estimatedTotalAed is number && data.estimatedTotalAed >= 0 && data.estimatedTotalAed <= 10000000))
+        && (!('currency' in data) || (data.currency is string && data.currency in ['AED', 'USD']))
+        // Note: If the client always writes serverTimestamp(), tighten this to:
+        //   data.createdAt == request.time
+        && (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    // Strict validator for public (unauthenticated) inquiry submissions.
+    // Explicitly excludes admin-only fields (adminNotes, updatedAt) and
+    // forces initial status == 'New'.
+    function isValidPublicInquiry(data) {
+      let allowedKeys = [
+        'type',
+        'name',
+        'email',
+        'phone',
+        'tourId',
+        'tourTitle',
+        'tourSlug',
+        'date',
+        'adults',
+        'children',
+        'pickupLocation',
+        'subject',
+        'message',
+        'specialRequests',
+        'estimatedTotalAed',
+        'currency',
+        'status',
+        'createdAt'
+      ];
+      return hasOnlyAllowedFields(data, allowedKeys)
+        && isValidInquiryFields(data)
+        && data.status == 'New';
+    }
+
+    // Validator for admin updates to inquiries.
+    // Allows adminNotes and updatedAt, validates every field, and preserves
+    // createdAt immutability once written.
+    function isValidAdminInquiryUpdate(data, existing) {
+      let allowedKeys = [
+        'type',
+        'name',
+        'email',
+        'phone',
+        'tourId',
+        'tourTitle',
+        'tourSlug',
+        'date',
+        'adults',
+        'children',
+        'pickupLocation',
+        'subject',
+        'message',
+        'specialRequests',
+        'estimatedTotalAed',
+        'currency',
+        'status',
+        'createdAt',
+        'adminNotes',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(data, allowedKeys)
+        && isValidInquiryFields(data)
+        && isValidOptionalString(data, 'adminNotes', 5000)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
+        && (!('createdAt' in existing) || ('createdAt' in data && data.createdAt == existing.createdAt));
+    }
+
+    // ===============================================================
+    // Public Catalog & CMS Collections (Public Read, Admin Write)
+    // ===============================================================
+
+    match /tours/{tourId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCmsDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCmsDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /gallery/{itemId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCmsDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /blogs/{blogId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCmsDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /site_settings/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCmsDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Customer Inquiries (Public Create Only, Admin Read/Update/Delete)
+    // ===============================================================
+
+    match /inquiries/{inquiryId} {
+      allow read: if isAdmin();
+      allow create: if isValidPublicInquiry(request.resource.data);
+      allow update: if isAdmin() && isValidAdminInquiryUpdate(request.resource.data, resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny — Block all unmatched collections and subcollections
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

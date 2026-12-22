@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #faf9f6;
+    color: #111827;
+  }
+
+  body {
+    background-color: #faf9f6;
+    color: #111827;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: #fef3c7;
+    color: #111827;
+  }
+}
+
+@layer utilities {
+  .container-luxury {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-amberx px-6 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-amberx-dark focus:outline-none focus:ring-2 focus:ring-amberx focus:ring-offset-2 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-charcoal/15 bg-white px-6 py-3 text-sm font-semibold text-charcoal transition-all duration-200 hover:border-charcoal/30 hover:bg-sand-100 focus:outline-none focus:ring-2 focus:ring-charcoal/20 focus:ring-offset-2;
+  }
+
+  .btn-dark {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-charcoal px-6 py-3 text-sm font-semibold text-white transition-all duration-200 hover:bg-charcoal-soft focus:outline-none focus:ring-2 focus:ring-charcoal focus:ring-offset-2;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-sand-200 bg-white px-4 py-3 text-sm text-charcoal placeholder:text-charcoal/40 transition focus:border-amberx focus:outline-none focus:ring-2 focus:ring-amberx/20;
+  }
+
+  .label-field {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-charcoal/70;
+  }
+}
